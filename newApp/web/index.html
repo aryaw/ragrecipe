@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>RAG Meal Plan</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 min-h-screen flex flex-col items-center py-10">
+
+  <h1 class="text-2xl font-bold mb-6">RAG Meal Plan</h1>
+
+  <div class="w-full max-w-2xl bg-white p-6 rounded shadow mb-6">
+    <label class="block mb-2 font-semibold">Your Query:</label>
+    <textarea id="queryInput" rows="5" class="w-full p-2 border border-gray-300 rounded mb-4" placeholder="Type your meal plan query here..."></textarea>
+    <button id="submitBtn" class="w-full bg-blue-600 text-white font-semibold py-2 rounded hover:bg-blue-700 transition">
+      Submit
+    </button>
+  </div>
+
+  <div id="results" class="w-full max-w-5xl grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6"></div>
+
+  <script>
+    const submitBtn = document.getElementById('submitBtn');
+    const queryInput = document.getElementById('queryInput');
+    const resultsDiv = document.getElementById('results');
+
+    const XSS_PATTERNS = [
+      /<\s*script/i,
+      /<\s*\/\s*script/i,
+      /on\w+\s*=/i,
+      /javascript\s*:/i,
+      /<\s*img/i,
+      /<\s*iframe/i,
+      /<\s*svg/i,
+      /data\s*:\s*text\/html/i
+    ];
+
+    function isXSS(x) {
+      if (!x) return false;
+      const t = String(x);
+      return XSS_PATTERNS.some(p => p.test(t));
+    }
+
+    function safeText(x) {
+      if (!x) return "";
+      const s = String(x);
+      if (isXSS(s)) return "";
+      return s
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+
+    function safeNumber(x) {
+      const n = Number(x);
+      if (isNaN(n)) return "-";
+      return n;
+    }
+
+    function createRecipeCard(r) {
+      if (!r || typeof r !== "object") return null;
+
+      if (
+        isXSS(r.title) ||
+        isXSS(r.description) ||
+        isXSS((r.ingredients || []).join(" ")) ||
+        isXSS((r.steps || []).join(" "))
+      ) {
+        return null;
+      }
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'p-2 border rounded bg-white text-sm';
+
+      const title = document.createElement('div');
+      title.className = 'font-semibold';
+      title.textContent = safeText(r.title);
+
+      const meta = document.createElement('div');
+      meta.className = 'text-xs text-gray-600';
+      meta.textContent =
+        `⏱ ${safeNumber(r.cook_time)} min | 🍗 ${safeNumber(r.protein)}g | 🔥 ${safeNumber(r.calories)}`;
+
+      wrapper.appendChild(title);
+      wrapper.appendChild(meta);
+
+      return wrapper;
+    }
+
+    function renderResults(data) {
+      resultsDiv.innerHTML = '';
+
+      const results = data?.results?.results || [];
+      const plan = data?.results?.plan;
+
+      if (plan && Array.isArray(plan)) {
+        plan.forEach(day => {
+          if (!day || typeof day !== "object") return;
+
+          const dayBox = document.createElement('div');
+          dayBox.className = 'bg-white p-4 rounded shadow space-y-3';
+
+          const dayTitle = document.createElement('h2');
+          dayTitle.className = 'font-bold text-lg text-center border-b pb-2';
+          dayTitle.textContent = `Day ${safeText(day.day)}`;
+          dayBox.appendChild(dayTitle);
+
+          const meals = day.meals || {};
+
+          Object.entries(meals).forEach(([mealName, r]) => {
+            const mealBox = document.createElement('div');
+            mealBox.className = 'p-2 bg-gray-50 rounded border';
+
+            const mealTitle = document.createElement('h3');
+            mealTitle.className = 'font-semibold text-sm mb-1 text-blue-600';
+            mealTitle.textContent = safeText(String(mealName).toUpperCase());
+            mealBox.appendChild(mealTitle);
+
+            const card = createRecipeCard(r);
+
+            if (card) {
+              mealBox.appendChild(card);
+            } else {
+              const empty = document.createElement('p');
+              empty.className = 'text-gray-400 text-xs';
+              empty.textContent = 'No recipe';
+              mealBox.appendChild(empty);
+            }
+
+            dayBox.appendChild(mealBox);
+          });
+
+          resultsDiv.appendChild(dayBox);
+        });
+        return;
+      }
+
+      if (results.length === 0) {
+        resultsDiv.innerHTML = '<p class="text-red-500 col-span-full">No results found</p>';
+        return;
+      }
+
+      results.forEach(r => {
+        const card = createRecipeCard(r);
+        if (card) resultsDiv.appendChild(card);
+      });
+    }
+
+    submitBtn.addEventListener('click', async () => {
+      const query = queryInput.value.trim();
+      if (!query) return alert("Please enter a query!");
+
+      if (isXSS(query)) {
+        alert("Invalid input");
+        return;
+      }
+
+      resultsDiv.innerHTML = '<p class="text-gray-500 col-span-full">Loading...</p>';
+
+      try {
+        const response = await fetch('/query', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query })
+        });
+
+        if (!response.ok) throw new Error(`API error: ${response.status}`);
+
+        const data = await response.json();
+
+        renderResults(data);
+
+      } catch (err) {
+        resultsDiv.innerHTML =
+          `<p class="text-red-500 col-span-full">Error: ${safeText(err.message)}</p>`;
+      }
+    });
+  </script>
+
+</body>
+</html>
